@@ -151,6 +151,7 @@ func (sc *ServiceCommand) RunServer() error {
 		return err
 	}
 
+	stopOnShutdown(prg)
 	return s.Run()
 }
 

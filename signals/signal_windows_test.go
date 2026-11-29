@@ -111,7 +111,7 @@ func TestKill_InvalidProcess(t *testing.T) {
 	if err != nil {
 		t.Skipf("cannot create process handle: %v", err)
 	}
-	// Kill with TERM should not return an error (taskkill failure is swallowed via continue)
+	// Kill with TERM should not return an error: a process that no longer exists counts as stopped
 	err = Kill(proc, []string{"TERM"}, false, 1)
 	if err != nil {
 		t.Errorf("expected nil error, got %v", err)
