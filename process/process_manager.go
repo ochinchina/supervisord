@@ -218,12 +218,35 @@ func (pm *Manager) IsAllProcessesStopped() bool {
 		procs = pm.getAllProcess()
 	}
 
+	if len(procs) == 0 {
+		return true
+	}
 	for _, proc := range procs {
 		if proc.IsRunning() {
 			return false
 		}
 	}
-	log.Info("all processes are stopped")
+	return true
+}
+
+func (pm *Manager) AllProgramsReachMaxRetries() bool {
+	var procs []*Process = make([]*Process, 0)
+	{
+		pm.lock.Lock()
+		defer pm.lock.Unlock()
+
+		procs = pm.getAllProcess()
+	}
+
+	if len(procs) == 0 {
+		return true
+	}
+
+	for _, proc := range procs {
+		if !proc.ReachMaxRetries() {
+			return false
+		}
+	}
 	return true
 }
 

@@ -47,7 +47,7 @@ var emptyReader io.ReadCloser
 
 func init() {
 	var buf bytes.Buffer
-	emptyReader = io.NopCloser(bytes.NewReader(buf.Bytes())) //ioutil.NopCloser(&buf)
+	emptyReader = io.NopCloser(bytes.NewReader(buf.Bytes()))
 }
 
 // NewXMLRPCClient creates XMLRPCClient object

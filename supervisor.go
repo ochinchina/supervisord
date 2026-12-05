@@ -140,6 +140,15 @@ func (s *Supervisor) GetSupervisorID() string {
 	return entry.GetString("identifier", "supervisor")
 }
 
+// exitIfAllProgramsMaxRetries checks if the supervisor should exit when all programs reach their maximum retry limit
+func (s *Supervisor) exitIfAllProgramsMaxRetries() bool {
+	entry, ok := s.activeConfig.GetSupervisord()
+	if !ok {
+		return false
+	}
+	return entry.GetBool("exit_if_all_programs_max_retries", false)
+}
+
 // GetState get the state of supervisor
 func (s *Supervisor) GetState(r *http.Request, args *struct{}, reply *struct{ StateInfo StateInfo }) error {
 	// statecode    statename
@@ -211,28 +220,6 @@ func (s *Supervisor) Restart(r *http.Request, args *struct{}, reply *struct{ Ret
 // IsRestarting check if supervisor is in restarting state
 func (s *Supervisor) IsRestarting() bool {
 	return s.restarting.Load()
-}
-
-func stateToFaults(state process.State) int {
-	switch state {
-	case process.Starting:
-		return faults.StillRunning
-	case process.Running:
-		return faults.Success
-	case process.Stopping:
-		return faults.StillRunning
-	case process.Stopped:
-		return faults.NotRunning
-	case process.Backoff:
-		return faults.StillRunning
-	case process.Exited:
-		return faults.NotRunning
-	case process.Fatal:
-		return faults.Failed
-	case process.Unknown:
-		return faults.Failed
-	}
-	return faults.Failed
 }
 
 func getProcessInfo(nodename string, proc *process.Process) *types.ProcessInfo {
@@ -609,14 +596,21 @@ func (s *Supervisor) Reload(action ReloadAction) error {
 
 // WaitForExit waits for supervisord to exit
 func (s *Supervisor) WaitForExit() {
-	for {
-		/*f s.IsRestarting() {
-			s.procMgr.StopAllProcesses()
-			break
-		}*/
+	exitIfAllProgramsMaxRetries := s.exitIfAllProgramsMaxRetries()
+	allProcessStopped := false
 
+	for {
 		if s.procMgr.IsAllProcessesStopped() {
-			break
+			if !allProcessStopped {
+				log.Info("all processes are stopped")
+				allProcessStopped = true
+			}
+			if exitIfAllProgramsMaxRetries && s.procMgr.AllProgramsReachMaxRetries() {
+				log.Info("all programs have reached their maximum retry limit, exiting")
+				os.Exit(0)
+			}
+		} else {
+			allProcessStopped = false
 		}
 
 		time.Sleep(2 * time.Second)

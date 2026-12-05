@@ -23,14 +23,6 @@ type CtlCommand struct {
 	Verbose   bool   `short:"v" long:"verbose" description:"Show verbose debug information"`
 }
 
-func createProcessGroup(processInfos []types.ProcessInfo) *config.ProcessGroup {
-	processGroup := config.NewProcessGroup()
-	for _, processInfo := range processInfos {
-		processGroup.Add(processInfo.Group, processInfo.Name)
-	}
-	return processGroup
-}
-
 func getANSIColorByStateName(statename string) string {
 	switch statename {
 	case "RUNNING":

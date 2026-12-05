@@ -749,7 +749,7 @@ func (p *Process) setProgramRestartChangeMonitor(programPath string) {
 // waitForExit waits for the program to exit, marks it Stopped and returns
 // the state it was in when it exited, so run can tell a program that exited
 // after a successful start (Running) from one that failed to start.
-func (p *Process) waitForExit(startSecs int64) State {
+func (p *Process) waitForExit() State {
 	p.cmd.Wait()
 	if p.cmd.ProcessState != nil {
 		log.WithFields(log.Fields{"program": p.GetName()}).Infof("program stopped with status:%v", p.cmd.ProcessState)
@@ -908,7 +908,7 @@ func (p *Process) run(finishCb func()) {
 		procExitC := make(chan struct{})
 		var stateAtExit State
 		go func() {
-			stateAtExit = p.waitForExit(startSecs)
+			stateAtExit = p.waitForExit()
 			close(procExitC)
 		}()
 
@@ -996,6 +996,11 @@ func (p *Process) changeStateTo(procState State) {
 		}
 	}
 	p.state.Store(procState)
+}
+
+// ReachMaxRetries checks if the process has reached its maximum retry limit
+func (p *Process) ReachMaxRetries() bool {
+	return p.retryTimes.Load() >= p.getStartRetries()
 }
 
 // Signal sends signal to the process
