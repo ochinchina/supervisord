@@ -96,6 +96,12 @@ type ProcessTailLog struct {
 	Overflow bool
 }
 
+type UploadConfig struct {
+	ConfigData string // the config data to upload
+	Persist    bool   // whether to persist the config file to disk
+	Start      bool   // whether to start the new programs after upload
+}
+
 // NewSupervisor create a Supervisor object with supervisor configuration file
 func NewSupervisor(configFile string) *Supervisor {
 	s := &Supervisor{activeConfig: config.NewConfig(configFile),
@@ -803,7 +809,7 @@ func (s *Supervisor) ReloadConfig(r *http.Request, args *struct{}, reply *struct
 		return err
 	}
 
-	reply.Value = [][][]string{[][]string{result.AddedGroups, result.ChangedGroups, result.RemovedGroups}}
+	reply.Value = [][][]string{{result.AddedGroups, result.ChangedGroups, result.RemovedGroups}}
 
 	return err
 }
@@ -953,4 +959,78 @@ func (s *Supervisor) ClearAllProcessLogs(r *http.Request, args *struct{}, reply 
 // GetManager get the Manager object created by supervisor
 func (s *Supervisor) GetManager() *process.Manager {
 	return s.procMgr
+}
+
+func (s *Supervisor) UploadConfig(r *http.Request, args *UploadConfig, reply *struct{ Success bool }) error {
+	reply.Success = false
+	tmpFile, err := os.CreateTemp("", "supervisord_config_*.ini")
+	if err != nil {
+		log.Error("failed to create temp config file: ", err)
+		return err
+	}
+	tmpFile.WriteString(args.ConfigData)
+	tmpFile.Close()
+	defer os.Remove(tmpFile.Name())
+
+	c := config.NewConfig(tmpFile.Name())
+
+	_, err = c.Load()
+	if err != nil {
+		log.Error("failed to load config: ", err)
+		return err
+	}
+
+	newPrograms := make([]string, 0)
+	if s.pendingConfig == nil {
+		s.pendingConfig = c
+		for _, entry := range c.GetAllEntries() {
+			if entry.IsProgram() {
+				log.WithFields(log.Fields{"entry": entry.Name}).Info("the entry is added in pending config")
+				newPrograms = append(newPrograms, entry.GetProgramName())
+			}
+		}
+	} else {
+		for _, entry := range c.GetAllEntries() {
+			if !entry.IsProgram() {
+				continue
+			}
+			oldEntry, ok := s.pendingConfig.GetEntry(entry.Name)
+			if ok && entry.IsSame(oldEntry) {
+				continue
+			}
+			newPrograms = append(newPrograms, entry.GetProgramName())
+			log.WithFields(log.Fields{"entry": entry.Name}).Info("the entry is added or changed in pending config")
+			s.pendingConfig.RemoveEntry(entry.Name)
+			s.pendingConfig.AddEntry(entry)
+		}
+	}
+
+	for _, program := range newPrograms {
+		addArgs := struct{ Name string }{Name: program}
+		result := struct{ Success bool }{}
+		entry, ok := s.pendingConfig.GetEntry(program)
+		if entry == nil || !ok {
+			log.WithFields(log.Fields{"program": program}).Error("failed to get entry from pending config")
+			continue
+		}
+		autoStart := entry.GetBool("autostart", true)
+		s.AddProcessGroup(r, &addArgs, &result)
+		if !result.Success {
+			log.WithFields(log.Fields{"program": program}).Error("failed to add process group")
+		} else if args.Start || autoStart {
+			startArgs := StartProcessArgs{Name: program, Wait: false}
+			s.StartProcessGroup(r, &startArgs, &struct{ ProcessStatuses []types.ProcessStatus }{})
+		}
+	}
+	if args.Persist {
+		configFile := s.activeConfig.GetConfigFile()
+		err := os.WriteFile(configFile, []byte(s.activeConfig.String()), 0644)
+		if err != nil {
+			log.WithFields(log.Fields{"config_file": configFile}).Error("failed to write config file: ", err)
+			return err
+		}
+		log.WithFields(log.Fields{"config_file": configFile}).Info("config file written successfully")
+	}
+	reply.Success = true
+	return nil
 }

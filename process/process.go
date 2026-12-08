@@ -527,7 +527,7 @@ func (p *Process) getStartRetries() int32 {
 }
 
 func (p *Process) isAutoStart() bool {
-	return p.config.GetString("autostart", "true") == "true"
+	return p.config.GetBool("autostart", true)
 }
 
 // GetPriority returns program priority (as it set in config) with default value of 999

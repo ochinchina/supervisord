@@ -707,3 +707,22 @@ func (r *XMLRPCClient) GetSupervisordPID() (reply struct{ Pid int }, err error) 
 	})
 	return
 }
+
+func (r *XMLRPCClient) UploadConfig(configData string, persist bool, start bool) (reply struct{ Success bool }, err error) {
+	ins := struct {
+		ConfigData string
+		Persist    bool
+		Start      bool
+	}{
+		ConfigData: configData,
+		Persist:    persist,
+		Start:      start,
+	}
+	r.post("supervisor.uploadConfig", &ins, func(body io.ReadCloser, procError error) {
+		err = procError
+		if err == nil {
+			err = xml.DecodeClientResponse(body, &reply)
+		}
+	})
+	return
+}

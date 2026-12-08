@@ -93,6 +93,8 @@ $ supervisord ctl pid all
 $ supervisord ctl fg <process_name>
 $ supervisord ctl tail <process_name> [stdout|stderr]
 $ supervisord ctl tail -f <process_name> [stdout|stderr]
+// upload the local program configuration file to supervisord through XMLRPC
+$ supervisord ctl upload <program-config-file> [--persist] [--start]
 ```
 
 Please note that `supervisor ctl` subcommand works correctly only if http server is enabled in [inet_http_server], and **serverurl** correctly set. Unix domain socket is not currently supported for this pupose.
@@ -103,6 +105,7 @@ Serverurl parameter detected in the following order:
 - check if -c option is present, and the "serverurl" in "supervisorctl" section is present, use "serverurl" in section "supervisorctl"
 - check if "serverurl" in section "supervisorctl" is defined in autodetected supervisord.conf-file location and if it is - use found value
 - use http://localhost:9001
+
 
 # Check the version
 

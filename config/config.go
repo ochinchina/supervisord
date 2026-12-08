@@ -124,6 +124,20 @@ func (c *Entry) IsSame(other *Entry) bool {
 	return true
 }
 
+// Clone creates a copy of this entry
+func (c *Entry) Clone() *Entry {
+	clone := &Entry{
+		ConfigDir: c.ConfigDir,
+		Group:     c.Group,
+		Name:      c.Name,
+		keyValues: make(map[string]string),
+	}
+	for k, v := range c.keyValues {
+		clone.keyValues[k] = v
+	}
+	return clone
+}
+
 // Config memory representation of supervisor configuration file
 type Config struct {
 	configFile string
@@ -850,4 +864,16 @@ func (c *Config) Sub(other *Config) (*ConfigSubResult, error) {
 	}
 
 	return result, nil
+}
+
+// Clone creates a deep copy of the current configuration, including all entries and their associated key-values. The cloned configuration is independent of the original, allowing modifications without affecting the original configuration.
+func (c *Config) Clone(other *Config) *Config {
+	clone := &Config{
+		configFile: c.configFile,
+		entries:    make(map[string]*Entry),
+	}
+	for k, v := range c.entries {
+		clone.entries[k] = v.Clone()
+	}
+	return clone
 }
