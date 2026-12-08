@@ -136,6 +136,7 @@ Following parameters configured in "supervisord" section:
 - **minfds**. Reserve al least this amount of file descriptors on supervisord startup. (Rlimit nofiles).
 - **minprocs**. Reserve at least this amount of processes resource on supervisord startup. (Rlimit noproc).
 - **identifier**. Identifier of this supervisord instance. Required if there is more than one supervisord run on one machine in same namespace.
+- **exit_if_all_programs_max_retries** if it is true the supervisord application will exit if the number of serial failure for all the managed programs reaches their own **startretries**
 
 ## Supervised program settings
 
@@ -177,8 +178,18 @@ Supervised program settings configured in [program:programName] section and incl
 - **restart_file_pattern**. If a file changes under restart_directory_monitor and filename matches this pattern, the supervised command will be restarted.
 - **restart_cmd_when_file_changed**. The command to restart the program if any monitored files under **restart_directory_monitor** with pattern **restart_file_pattern** are changed.
 - **restart_signal_when_file_changed**. The signal will be sent to the proram, such as Nginx, for restarting if any monitored files under **restart_directory_monitor** with pattern **restart_file_pattern** are changed.
-- **depends_on**. Define supervised command start dependency. If program A depends on program B, C, the program B, C will be started before program A. Example:
+- **oneshot** if it is true, the program will be a oneshot program. If the oneshot program is executed successfully, it will not be executed again.
+
+- **depends_on**. Define supervised command start dependency. If program A depends on program B, C, the program B, C will be started before program A.
+    ```
+    [program:A]
+    command = ...
+    depends_on = B,C
+    ```
+    if a program depends on a oneshot program, the program can be started after the oneshot program is successfully executed
 - **pre_start_hook** the script to run before starting the application.
+- **pre_start_hook_retries** the max start retries for the start hook, default is 3
+- **start_after_pre_start_hook_success** only start the program after the pre_start_hook succeed
 - **pre_stop_hook** the script to run before stopping the application.
 - **liveness check** parameters:
     - **liveness_check_script** the script to be executed for liveness checking, it can be one of following format：

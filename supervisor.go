@@ -550,7 +550,7 @@ func (s *Supervisor) Reload(action ReloadAction) error {
 
 	s.setSupervisordInfo()
 
-	prevEntries := prevConfig.GetAllEntries()
+	prevEntries := prevConfig.GetPrograms()
 
 	// Remove the programs that are removed from configuration file
 	for _, prevEntry := range prevEntries {
@@ -567,7 +567,7 @@ func (s *Supervisor) Reload(action ReloadAction) error {
 		}
 	}
 
-	currentEntries := newConfig.GetAllEntries()
+	currentEntries := newConfig.GetPrograms()
 
 	// Add the new programs that are added in configuration file
 	for _, currentEntry := range currentEntries {

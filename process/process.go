@@ -54,6 +54,10 @@ const (
 	Unknown = 1000
 )
 
+type StartReadyChecker interface {
+	// IsReadyToStart checks if the process is ready to start
+	IsReadyToStart() bool
+}
 type AtomicState struct {
 	v atomic.Int32
 }
@@ -241,28 +245,30 @@ type Process struct {
 	// true if process is starting
 	inStart bool
 	// true if the process is stopped by user
-	stopByUser      *atomic.Bool
-	retryTimes      *atomic.Int32
-	lock            sync.RWMutex
-	stdin           io.WriteCloser
-	StdoutLog       logger.Logger
-	StderrLog       logger.Logger
-	livenessChecker *LivenessChecker
+	stopByUser        *atomic.Bool
+	retryTimes        *atomic.Int32
+	lock              sync.RWMutex
+	stdin             io.WriteCloser
+	StdoutLog         logger.Logger
+	StderrLog         logger.Logger
+	livenessChecker   *LivenessChecker
+	startReadyChecker StartReadyChecker
 }
 
 // NewProcess creates new Process object
-func NewProcess(supervisorID string, config *config.Entry) *Process {
+func NewProcess(supervisorID string, config *config.Entry, startReadyChecker StartReadyChecker) *Process {
 
 	proc := &Process{supervisorID: supervisorID,
-		config:          config,
-		cmd:             nil,
-		startTime:       time.Unix(0, 0),
-		stopTime:        time.Unix(0, 0),
-		state:           NewAtomicState(Stopped),
-		inStart:         false,
-		stopByUser:      &atomic.Bool{},
-		retryTimes:      &atomic.Int32{},
-		livenessChecker: nil,
+		config:            config,
+		cmd:               nil,
+		startTime:         time.Unix(0, 0),
+		stopTime:          time.Unix(0, 0),
+		state:             NewAtomicState(Stopped),
+		inStart:           false,
+		stopByUser:        &atomic.Bool{},
+		retryTimes:        &atomic.Int32{},
+		livenessChecker:   nil,
+		startReadyChecker: startReadyChecker,
 	}
 	proc.config = config
 	proc.cmd = nil
@@ -314,11 +320,31 @@ func (p *Process) DoLivenessCheck() {
 	}
 }
 
+// waitForStart waits for the process to be ready to start
+func (p *Process) waitForStart() {
+	if p.startReadyChecker != nil {
+		for {
+			if p.startReadyChecker.IsReadyToStart() {
+				break
+			}
+			time.Sleep(1 * time.Second)
+		}
+	}
+}
+
 // Start process
 // Args:
 //
 //	wait - true, wait the program started or failed
 func (p *Process) Start(wait bool) {
+
+	if p.isOneShotProgram() {
+		_, err := p.getExitCode()
+		if err == nil {
+			log.WithFields(log.Fields{"program": p.GetName()}).Info("can't restart one-shot program")
+			return
+		}
+	}
 	log.WithFields(log.Fields{"program": p.GetName()}).Info("try to start program")
 	p.lock.Lock()
 	if p.inStart {
@@ -338,6 +364,7 @@ func (p *Process) Start(wait bool) {
 	}
 
 	go func() {
+		p.waitForStart()
 		for {
 			// we'll do retry start if it sets.
 			p.run(func() {
@@ -508,26 +535,47 @@ func (p *Process) GetPriority() int {
 	return p.config.GetInt("priority", 999)
 }
 
-func (p *Process) executePreStartHook() {
+func (p *Process) executePreStartHook() error {
 	hook := p.config.GetString("pre_start_hook", "")
 	if hook != "" {
-		log.WithFields(log.Fields{"program": p.GetName(), "hook": hook}).Info("execute pre_start_hook")
-		p.executeHook(hook)
-	}
+		log.WithFields(log.Fields{"program": p.GetName(), "pre_start_hook": hook}).Info("execute pre_start_hook")
+		retries := p.config.GetInt("pre_start_hook_retries", 3)
+		startAfterStartHookSuccess := p.config.GetBool("start_after_pre_start_hook_success", false)
+		log.WithFields(log.Fields{"program": p.GetName(), "pre_start_hook": hook, "pre_start_hook_retries": retries}).Info("execute pre_start_hook")
+		for retries > 0 {
+			err := p.executeHook(hook)
+			if err == nil {
+				break
+			}
 
+			retries--
+			if retries == 0 {
+				if startAfterStartHookSuccess {
+					log.WithFields(log.Fields{"program": p.GetName(), "pre_start_hook": hook}).Error("failed to execute pre_start_hook")
+					return err
+				} else {
+					return nil
+				}
+			}
+			time.Sleep(2 * time.Second)
+
+		}
+	}
+	return nil
 }
 
-func (p *Process) executePreStopHook() {
+func (p *Process) executePreStopHook() error {
 	hook := p.config.GetString("pre_stop_hook", "")
 	if hook != "" {
-		log.WithFields(log.Fields{"program": p.GetName(), "hook": hook}).Info("execute pre_stop_hook")
-		p.executeHook(hook)
+		log.WithFields(log.Fields{"program": p.GetName(), "pre_stop_hook": hook}).Info("execute pre_stop_hook")
+		return p.executeHook(hook)
 	}
+	return nil
 }
 
-func (p *Process) executeHook(cmd string) {
+func (p *Process) executeHook(cmd string) error {
 	if cmd == "" {
-		return
+		return nil
 	}
 
 	scriptExecutor := NewScriptExecutor(cmd)
@@ -537,6 +585,7 @@ func (p *Process) executeHook(cmd string) {
 	} else {
 		log.WithFields(log.Fields{"program": p.GetName(), "hook": cmd}).Info("success to execute hook")
 	}
+	return err
 }
 
 // SendProcessStdin sends data to process stdin
@@ -586,7 +635,7 @@ func (p *Process) inExitCodes(exitCode int) bool {
 }
 
 func (p *Process) getExitCode() (int, error) {
-	if p.cmd.ProcessState == nil {
+	if p.cmd == nil || p.cmd.ProcessState == nil {
 		return -1, fmt.Errorf("no exit code")
 	}
 	if status, ok := p.cmd.ProcessState.Sys().(syscall.WaitStatus); ok {
@@ -796,6 +845,21 @@ func (p *Process) monitorProgramIsRunning(endTime time.Time, monitorExited *int3
 	}
 }
 
+func (p *Process) isOneShotProgram() bool {
+	return p.config.GetBool("oneshot", false)
+}
+
+func (p *Process) pauseRestart() {
+	restartPause := p.getRestartPause()
+	if restartPause > 0 && p.retryTimes.Load() != 0 {
+		// pause
+		p.lock.Unlock()
+		log.WithFields(log.Fields{"program": p.GetName(), "restartPause": restartPause}).Info("don't restart the program, start it after restartPause seconds")
+		time.Sleep(time.Duration(restartPause) * time.Second)
+		p.lock.Lock()
+	}
+}
+
 // 这个函数可能有以下几种执行完成的情况：
 //
 // 1. 程序正在运行中，因此函数直接返回。
@@ -817,7 +881,6 @@ func (p *Process) run(finishCb func()) {
 	p.startTime = time.Now()
 	p.retryTimes.Store(0)
 	startSecs := p.getStartSeconds()
-	restartPause := p.getRestartPause()
 	var once sync.Once
 
 	// finishCb can be only called one time
@@ -825,16 +888,17 @@ func (p *Process) run(finishCb func()) {
 		once.Do(finishCb)
 	}
 
+	if p.executePreStartHook() != nil {
+		// set the retryTimes to startretries if fail to start pre_start_hook
+		p.retryTimes.Store(p.getStartRetries())
+		return
+	}
+
 	//process is not expired and not stoped by user
 	for !p.stopByUser.Load() {
 		// if restartPause is set, we will pause before start the program again
-		if restartPause > 0 && p.retryTimes.Load() != 0 {
-			// pause
-			p.lock.Unlock()
-			log.WithFields(log.Fields{"program": p.GetName(), "restartPause": restartPause}).Info("don't restart the program, start it after restartPause seconds")
-			time.Sleep(time.Duration(restartPause) * time.Second)
-			p.lock.Lock()
-		}
+		p.pauseRestart()
+
 		endTime := time.Now().Add(time.Duration(startSecs) * time.Second)
 		p.changeStateTo(Starting)
 		p.retryTimes.Add(1)
@@ -844,8 +908,6 @@ func (p *Process) run(finishCb func()) {
 			p.failToStartProgram("fail to create program", finishCbWrapper)
 			break
 		}
-
-		p.executePreStartHook()
 
 		err = p.cmd.Start()
 
@@ -872,12 +934,12 @@ func (p *Process) run(finishCb func()) {
 		go func() {
 			// the sleep time must be less than `stopwaitsecs`, here I set half of `stopwaitsecs`
 			// otherwise the logger will not be closed before SIGKILL is sent
-			halfWaitsecs := time.Duration(p.config.GetInt("stopwaitsecs", 10)*1000/2) * time.Millisecond
+			halfWaitMills := time.Duration(p.config.GetInt("stopwaitsecs", 10)*1000/2) * time.Millisecond
 			for {
 				if !p.IsRunning() {
 					break
 				}
-				time.Sleep(halfWaitsecs)
+				time.Sleep(halfWaitMills)
 			}
 			if p.StdoutLog != nil {
 				p.StdoutLog.Close()
@@ -905,29 +967,32 @@ func (p *Process) run(finishCb func()) {
 		log.WithFields(log.Fields{"program": p.GetName()}).Debug("check program is starting and wait if it exit")
 		p.lock.Unlock()
 
-		procExitC := make(chan struct{})
-		var stateAtExit State
-		go func() {
-			stateAtExit = p.waitForExit()
-			close(procExitC)
-		}()
+		stateAtExit := p.waitForExit()
+		/*
+			procExitC := make(chan struct{})
+				var stateAtExit State
+				go func() {
+					stateAtExit = p.waitForExit()
+					close(procExitC)
+				}()
 
-	LOOP:
-		for {
-			select {
-			case <-procExitC:
-				break LOOP
-			default:
-				if !p.IsRunning() {
-					break LOOP
+			LOOP:
+				for {
+					select {
+					case <-procExitC:
+						break LOOP
+					default:
+						if !p.IsRunning() {
+							break LOOP
+						}
+					}
+					time.Sleep(time.Duration(100) * time.Millisecond)
 				}
-			}
-			time.Sleep(time.Duration(100) * time.Millisecond)
-		}
 
-		// the loop above only ends once the program has exited; wait for
-		// waitForExit to return so stateAtExit is set
-		<-procExitC
+				// the loop above only ends once the program has exited; wait for
+				// waitForExit to return so stateAtExit is set
+				<-procExitC
+		*/
 		atomic.StoreInt32(&programExited, 1)
 		// wait for monitor thread exit
 		for atomic.LoadInt32(&monitorExited) == 0 {
@@ -960,6 +1025,15 @@ func (p *Process) run(finishCb func()) {
 		if p.retryTimes.Load() >= p.getStartRetries() {
 			p.failToStartProgram(fmt.Sprintf("fail to start program because retry times is greater than %d", p.getStartRetries()), finishCbWrapper)
 			break
+		}
+
+		if p.isOneShotProgram() {
+			exitCode, err := p.getExitCode()
+			log.WithFields(log.Fields{"program": p.GetName()}).Infof("one-shot program exited with code: %d, error: %v\n", exitCode, err)
+			if err == nil && exitCode == 0 {
+				log.WithFields(log.Fields{"program": p.GetName()}).Info("one-shot program exited successfully")
+				break
+			}
 		}
 	}
 
@@ -1169,10 +1243,6 @@ func (p *Process) registerEventListener(eventListenerName string,
 		stdout,
 		p.config.GetInt("buffer_size", 100))
 	events.RegisterEventListener(eventListenerName, _events, eventListener)
-}
-
-func (p *Process) unregisterEventListener(eventListenerName string) {
-	events.UnregisterEventListener(eventListenerName)
 }
 
 func (p *Process) createStdoutLogger() logger.Logger {

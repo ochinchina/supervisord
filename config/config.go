@@ -638,7 +638,12 @@ func (c *Entry) GetStringArray(key string, sep string) []string {
 	s, ok := c.keyValues[key]
 
 	if ok {
-		return strings.Split(s, sep)
+		result := make([]string, 0)
+
+		for s := range strings.SplitSeq(s, sep) {
+			result = append(result, strings.TrimSpace(s))
+		}
+		return result
 	}
 	return make([]string, 0)
 }

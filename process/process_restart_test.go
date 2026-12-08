@@ -28,7 +28,7 @@ func newTestProcess(t *testing.T, name, section string) *Process {
 	}
 	for _, entry := range cfg.GetPrograms() {
 		if entry.GetProgramName() == name {
-			return NewProcess("supervisord", entry)
+			return NewProcess("supervisord", entry, nil)
 		}
 	}
 	t.Fatalf("program %s not found in config", name)
