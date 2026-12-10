@@ -339,6 +339,75 @@ func NewEventListenerManager() *EventListenerManager {
 	return em
 }
 
+// newEventListenerTable creates a new event listener table
+func newEventListenerTable() *eventListenerTable {
+	return &eventListenerTable{
+		namedListeners: make(map[string]*EventListener),
+		eventListeners: make(map[string][]*EventListener),
+	}
+}
+
+func (t *eventListenerTable) registerEventListener(eventListenerName string, events []string, listener *EventListener) {
+
+	// find all the events(including the children events)
+	allEvents := make(map[string]bool)
+	for _, event := range events {
+		for k, values := range eventTypeDerives {
+			if event == k { // if it is a final event
+				allEvents[k] = true
+			} else { // if it is an abstract event, add all its derived events
+				for _, val := range values {
+					if val == event {
+						allEvents[k] = true
+					}
+				}
+			}
+		}
+	}
+
+	t.namedListeners[eventListenerName] = listener
+	// add eventlistener for each event
+	for event := range allEvents {
+		if !slices.Contains(t.eventListeners[event], listener) {
+			t.eventListeners[event] = append(t.eventListeners[event], listener)
+		}
+	}
+
+	for event := range allEvents {
+		log.WithFields(log.Fields{"eventListener": eventListenerName, "event": event}).Info("register event listener")
+	}
+
+}
+
+func (t *eventListenerTable) unregisterEventListener(eventListenerName string) *EventListener {
+	var listener *EventListener = nil
+	listener, ok := t.namedListeners[eventListenerName]
+	if !ok {
+		return nil
+
+	}
+	delete(t.namedListeners, eventListenerName)
+	removedFrom := make([]string, 0)
+	for event, listeners := range t.eventListeners {
+		if !slices.Contains(listeners, listener) {
+			continue
+		}
+		removedFrom = append(removedFrom, event)
+		remaining := slices.DeleteFunc(listeners, func(l *EventListener) bool { return l == listener })
+		if len(remaining) == 0 {
+			delete(t.eventListeners, event)
+		} else {
+			t.eventListeners[event] = remaining
+		}
+	}
+
+	for _, event := range removedFrom {
+		log.WithFields(log.Fields{"eventListener": eventListenerName, "event": event}).Info("unregister event listener")
+	}
+
+	return listener
+}
+
 // clone returns a copy of the table that the caller may modify before
 // publishing it. The listener slices are shared, so replace them, never
 // change them in place.
@@ -354,35 +423,13 @@ func (em *EventListenerManager) registerEventListener(eventListenerName string,
 	events []string,
 	listener *EventListener) {
 
-	allEvents := make(map[string]bool)
-	for _, event := range events {
-		for k, values := range eventTypeDerives {
-			if event == k { // if it is a final event
-				allEvents[k] = true
-			} else { // if it is an abstract event, add all its derived events
-				for _, val := range values {
-					if val == event {
-						allEvents[k] = true
-					}
-				}
-			}
-		}
-	}
 	for {
 		old := em.table.Load()
 		next := old.clone()
-		next.namedListeners[eventListenerName] = listener
-		for event := range allEvents {
-			if !slices.Contains(next.eventListeners[event], listener) {
-				next.eventListeners[event] = append(slices.Clip(next.eventListeners[event]), listener)
-			}
-		}
+		next.registerEventListener(eventListenerName, events, listener)
 		if em.table.CompareAndSwap(old, next) {
 			break
 		}
-	}
-	for event := range allEvents {
-		log.WithFields(log.Fields{"eventListener": eventListenerName, "event": event}).Info("register event listener")
 	}
 }
 
@@ -395,37 +442,18 @@ func RegisterEventListener(eventListenerName string,
 
 func (em *EventListenerManager) unregisterEventListener(eventListenerName string) *EventListener {
 	var listener *EventListener
-	var removedFrom []string
+
 	for {
 		old := em.table.Load()
-		var ok bool
-		listener, ok = old.namedListeners[eventListenerName]
-		if !ok {
-			return nil
-		}
 		next := old.clone()
-		delete(next.namedListeners, eventListenerName)
-		removedFrom = removedFrom[:0]
-		for event, listeners := range old.eventListeners {
-			if !slices.Contains(listeners, listener) {
-				continue
-			}
-			removedFrom = append(removedFrom, event)
-			remaining := slices.DeleteFunc(slices.Clone(listeners), func(l *EventListener) bool { return l == listener })
-			if len(remaining) == 0 {
-				delete(next.eventListeners, event)
-			} else {
-				next.eventListeners[event] = remaining
-			}
-		}
+		listener = next.unregisterEventListener(eventListenerName)
 		if em.table.CompareAndSwap(old, next) {
 			break
 		}
 	}
-	for _, event := range removedFrom {
-		log.WithFields(log.Fields{"eventListener": eventListenerName, "event": event}).Info("unregister event listener")
+	if listener != nil {
+		listener.stop()
 	}
-	listener.stop()
 	return listener
 }
 

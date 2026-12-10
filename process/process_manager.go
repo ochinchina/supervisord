@@ -114,27 +114,42 @@ func (pm *Manager) createEventListener(supervisorID string, config *config.Entry
 	return evtListener
 }
 
-// Add process to Manager object
+// Add process/eventlistener to Manager object
+//
+// Arguments:
+// name - the name of program/eventlistener
+// proc - the process to add
 func (pm *Manager) Add(name string, proc *Process) {
 	pm.lock.Lock()
 	defer pm.lock.Unlock()
-	pm.procs[name] = proc
-	log.Info("add process:", name)
+	if proc.config.IsProgram() {
+		pm.procs[name] = proc
+		log.Info("add process:", name)
+	} else if proc.config.IsEventListener() {
+		pm.eventListeners[name] = proc
+		log.Info("add event listener:", name)
+	}
 }
 
-// Remove process from Manager object
+// Remove program/eventlistener from Manager object
 //
 // Arguments:
-// name - the name of program
+// name - the name of program/eventlistener
 //
 // Return the process or nil
 func (pm *Manager) Remove(name string) *Process {
 	pm.lock.Lock()
 	defer pm.lock.Unlock()
-	proc, _ := pm.procs[name]
-	delete(pm.procs, name)
-	log.Info("remove process:", name)
-	return proc
+	if proc, ok := pm.procs[name]; ok {
+		delete(pm.procs, name)
+		log.Info("remove process:", name)
+		return proc
+	} else if eventListener, ok := pm.eventListeners[name]; ok {
+		delete(pm.eventListeners, name)
+		log.Info("remove event listener:", name)
+		return eventListener
+	}
+	return nil
 }
 
 // Find process by program name. Returns process or nil if process is not listed in Manager object
@@ -146,6 +161,16 @@ func (pm *Manager) Find(name string) *Process {
 		}
 	}
 	return nil
+}
+
+// FindEventListener finds an event listener by name
+//
+// Arguments:
+// name - the name of event listener
+func (pm *Manager) FindEventListener(name string) *Process {
+	pm.lock.Lock()
+	defer pm.lock.Unlock()
+	return pm.eventListeners[name]
 }
 
 // FindMatch lookup program with one of following format:

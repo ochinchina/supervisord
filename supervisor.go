@@ -563,7 +563,7 @@ func (s *Supervisor) Reload(action ReloadAction) error {
 		if prevEntry.IsProgram() {
 			program := prevEntry.GetProgramName()
 			if newEntry, ok := newConfig.GetEntry(program); !ok || !newEntry.IsProgram() || !prevEntry.IsSame(newEntry) {
-				log.WithFields(log.Fields{"program": program}).Info("the program is removed and will be stopped")
+				log.WithFields(log.Fields{"program": program}).Info("the program is removed/changed and will be stopped")
 				s.activeConfig.RemoveProgram(program)
 				proc := s.procMgr.Remove(program)
 				if proc != nil {
@@ -592,7 +592,7 @@ func (s *Supervisor) Reload(action ReloadAction) error {
 		}
 	}
 
-	s.startEventListeners()
+	s.startEventListeners(prevConfig, newConfig)
 	s.startHTTPServer()
 	s.startAutoStartPrograms()
 
@@ -627,14 +627,39 @@ func (s *Supervisor) startAutoStartPrograms() {
 	s.procMgr.StartAutoStartPrograms()
 }
 
-func (s *Supervisor) startEventListeners() {
-	eventListeners := s.activeConfig.GetEventListeners()
-	for _, entry := range eventListeners {
-		proc := s.procMgr.CreateProcess(s.GetSupervisorID(), entry)
-		proc.Start(false)
+func (s *Supervisor) startEventListeners(prevConfig *config.Config, newConfig *config.Config) {
+	eventListenersChanged := false
+	// remove the removed/changed event listeners
+	for _, prevEntry := range prevConfig.GetEventListeners() {
+		eventListenerName := prevEntry.GetEventListenerName()
+
+		if newEntry, ok := newConfig.GetEntry(eventListenerName); !ok || newEntry == nil || !newEntry.IsSame(prevEntry) {
+			eventListenersChanged = true
+			log.WithFields(log.Fields{"event_listener": eventListenerName}).Info("the event listener is removed/changed and will be stopped")
+			proc := s.procMgr.FindEventListener(eventListenerName)
+			s.procMgr.Remove(eventListenerName)
+			if proc != nil {
+				proc.Stop(false)
+			}
+		}
 	}
 
-	if len(eventListeners) > 0 {
+	// start the new event listeners
+	newEventListeners := newConfig.GetEventListeners()
+	for _, entry := range newEventListeners {
+		eventListenerName := entry.GetEventListenerName()
+		if prevEntry, ok := prevConfig.GetEntry(eventListenerName); !ok || prevEntry == nil || !prevEntry.IsSame(entry) {
+			eventListenersChanged = true
+			proc := s.procMgr.FindEventListener(eventListenerName)
+			if proc == nil {
+				log.WithFields(log.Fields{"event_listener": eventListenerName}).Info("the event listener is added and will be started")
+				proc := s.procMgr.CreateProcess(s.GetSupervisorID(), entry)
+				proc.Start(false)
+			}
+		}
+	}
+
+	if eventListenersChanged {
 		time.Sleep(1 * time.Second)
 	}
 }
