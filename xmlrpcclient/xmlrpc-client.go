@@ -47,7 +47,7 @@ var emptyReader io.ReadCloser
 
 func init() {
 	var buf bytes.Buffer
-	emptyReader = io.NopCloser(bytes.NewReader(buf.Bytes())) //ioutil.NopCloser(&buf)
+	emptyReader = io.NopCloser(bytes.NewReader(buf.Bytes()))
 }
 
 // NewXMLRPCClient creates XMLRPCClient object
@@ -700,6 +700,25 @@ func (r *XMLRPCClient) GetSupervisordPID() (reply struct{ Pid int }, err error) 
 	ins := struct {
 	}{}
 	r.post("supervisor.getPID", &ins, func(body io.ReadCloser, procError error) {
+		err = procError
+		if err == nil {
+			err = xml.DecodeClientResponse(body, &reply)
+		}
+	})
+	return
+}
+
+func (r *XMLRPCClient) UploadConfig(configData string, persist bool, start bool) (reply struct{ Success bool }, err error) {
+	ins := struct {
+		ConfigData string
+		Persist    bool
+		Start      bool
+	}{
+		ConfigData: configData,
+		Persist:    persist,
+		Start:      start,
+	}
+	r.post("supervisor.uploadConfig", &ins, func(body io.ReadCloser, procError error) {
 		err = procError
 		if err == nil {
 			err = xml.DecodeClientResponse(body, &reply)

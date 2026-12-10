@@ -96,6 +96,12 @@ type ProcessTailLog struct {
 	Overflow bool
 }
 
+type UploadConfig struct {
+	ConfigData string // the config data to upload
+	Persist    bool   // whether to persist the config file to disk
+	Start      bool   // whether to start the new programs after upload
+}
+
 // NewSupervisor create a Supervisor object with supervisor configuration file
 func NewSupervisor(configFile string) *Supervisor {
 	s := &Supervisor{activeConfig: config.NewConfig(configFile),
@@ -138,6 +144,15 @@ func (s *Supervisor) GetSupervisorID() string {
 		return "supervisor"
 	}
 	return entry.GetString("identifier", "supervisor")
+}
+
+// exitIfAllProgramsMaxRetries checks if the supervisor should exit when all programs reach their maximum retry limit
+func (s *Supervisor) exitIfAllProgramsMaxRetries() bool {
+	entry, ok := s.activeConfig.GetSupervisord()
+	if !ok {
+		return false
+	}
+	return entry.GetBool("exit_if_all_programs_max_retries", false)
 }
 
 // GetState get the state of supervisor
@@ -211,28 +226,6 @@ func (s *Supervisor) Restart(r *http.Request, args *struct{}, reply *struct{ Ret
 // IsRestarting check if supervisor is in restarting state
 func (s *Supervisor) IsRestarting() bool {
 	return s.restarting.Load()
-}
-
-func stateToFaults(state process.State) int {
-	switch state {
-	case process.Starting:
-		return faults.StillRunning
-	case process.Running:
-		return faults.Success
-	case process.Stopping:
-		return faults.StillRunning
-	case process.Stopped:
-		return faults.NotRunning
-	case process.Backoff:
-		return faults.StillRunning
-	case process.Exited:
-		return faults.NotRunning
-	case process.Fatal:
-		return faults.Failed
-	case process.Unknown:
-		return faults.Failed
-	}
-	return faults.Failed
 }
 
 func getProcessInfo(nodename string, proc *process.Process) *types.ProcessInfo {
@@ -563,7 +556,7 @@ func (s *Supervisor) Reload(action ReloadAction) error {
 
 	s.setSupervisordInfo()
 
-	prevEntries := prevConfig.GetAllEntries()
+	prevEntries := prevConfig.GetPrograms()
 
 	// Remove the programs that are removed from configuration file
 	for _, prevEntry := range prevEntries {
@@ -580,7 +573,7 @@ func (s *Supervisor) Reload(action ReloadAction) error {
 		}
 	}
 
-	currentEntries := newConfig.GetAllEntries()
+	currentEntries := newConfig.GetPrograms()
 
 	// Add the new programs that are added in configuration file
 	for _, currentEntry := range currentEntries {
@@ -609,14 +602,21 @@ func (s *Supervisor) Reload(action ReloadAction) error {
 
 // WaitForExit waits for supervisord to exit
 func (s *Supervisor) WaitForExit() {
-	for {
-		/*f s.IsRestarting() {
-			s.procMgr.StopAllProcesses()
-			break
-		}*/
+	exitIfAllProgramsMaxRetries := s.exitIfAllProgramsMaxRetries()
+	allProcessStopped := false
 
+	for {
 		if s.procMgr.IsAllProcessesStopped() {
-			break
+			if !allProcessStopped {
+				log.Info("all processes are stopped")
+				allProcessStopped = true
+			}
+			if exitIfAllProgramsMaxRetries && s.procMgr.AllProgramsReachMaxRetries() {
+				log.Info("all programs have reached their maximum retry limit, exiting")
+				os.Exit(0)
+			}
+		} else {
+			allProcessStopped = false
 		}
 
 		time.Sleep(2 * time.Second)
@@ -640,17 +640,17 @@ func (s *Supervisor) startEventListeners() {
 }
 
 func (s *Supervisor) startHTTPServer() {
-	httpServerConfig, ok := s.activeConfig.GetInetHTTPServer()
+	inetServerConfig, ok := s.activeConfig.GetInetHTTPServer()
 	s.xmlRPC.Stop()
 	if ok {
-		addr := httpServerConfig.GetString("port", "")
+		addr := inetServerConfig.GetString("port", "")
 
 		if addr != "" {
 			cond := sync.NewCond(&sync.Mutex{})
 			cond.L.Lock()
 			defer cond.L.Unlock()
-			go s.xmlRPC.StartInetHTTPServer(httpServerConfig.GetString("username", ""),
-				httpServerConfig.GetString("password", ""),
+			go s.xmlRPC.StartInetHTTPServer(inetServerConfig.GetString("username", ""),
+				inetServerConfig.GetString("password", ""),
 				addr,
 				s,
 				s.getRemoteNodes(),
@@ -663,16 +663,16 @@ func (s *Supervisor) startHTTPServer() {
 		}
 	}
 
-	httpServerConfig, ok = s.activeConfig.GetUnixHTTPServer()
+	unixServerConfig, ok := s.activeConfig.GetUnixHTTPServer()
 	if ok {
 		env := config.NewStringExpression("here", s.activeConfig.GetConfigFileDir())
-		sockFile, err := env.Eval(httpServerConfig.GetString("file", "/tmp/supervisord.sock"))
+		sockFile, err := env.Eval(unixServerConfig.GetString("file", "/tmp/supervisord.sock"))
 		if err == nil {
 			cond := sync.NewCond(&sync.Mutex{})
 			cond.L.Lock()
 			defer cond.L.Unlock()
-			go s.xmlRPC.StartUnixHTTPServer(httpServerConfig.GetString("username", ""),
-				httpServerConfig.GetString("password", ""),
+			go s.xmlRPC.StartUnixHTTPServer(unixServerConfig.GetString("username", ""),
+				unixServerConfig.GetString("password", ""),
 				sockFile,
 				s,
 				func() {
@@ -809,7 +809,7 @@ func (s *Supervisor) ReloadConfig(r *http.Request, args *struct{}, reply *struct
 		return err
 	}
 
-	reply.Value = [][][]string{[][]string{result.AddedGroups, result.ChangedGroups, result.RemovedGroups}}
+	reply.Value = [][][]string{{result.AddedGroups, result.ChangedGroups, result.RemovedGroups}}
 
 	return err
 }
@@ -959,4 +959,78 @@ func (s *Supervisor) ClearAllProcessLogs(r *http.Request, args *struct{}, reply 
 // GetManager get the Manager object created by supervisor
 func (s *Supervisor) GetManager() *process.Manager {
 	return s.procMgr
+}
+
+func (s *Supervisor) UploadConfig(r *http.Request, args *UploadConfig, reply *struct{ Success bool }) error {
+	reply.Success = false
+	tmpFile, err := os.CreateTemp("", "supervisord_config_*.ini")
+	if err != nil {
+		log.Error("failed to create temp config file: ", err)
+		return err
+	}
+	tmpFile.WriteString(args.ConfigData)
+	tmpFile.Close()
+	defer os.Remove(tmpFile.Name())
+
+	c := config.NewConfig(tmpFile.Name())
+
+	_, err = c.Load()
+	if err != nil {
+		log.Error("failed to load config: ", err)
+		return err
+	}
+
+	newPrograms := make([]string, 0)
+	if s.pendingConfig == nil {
+		s.pendingConfig = c
+		for _, entry := range c.GetAllEntries() {
+			if entry.IsProgram() {
+				log.WithFields(log.Fields{"entry": entry.Name}).Info("the entry is added in pending config")
+				newPrograms = append(newPrograms, entry.GetProgramName())
+			}
+		}
+	} else {
+		for _, entry := range c.GetAllEntries() {
+			if !entry.IsProgram() {
+				continue
+			}
+			oldEntry, ok := s.pendingConfig.GetEntry(entry.Name)
+			if ok && entry.IsSame(oldEntry) {
+				continue
+			}
+			newPrograms = append(newPrograms, entry.GetProgramName())
+			log.WithFields(log.Fields{"entry": entry.Name}).Info("the entry is added or changed in pending config")
+			s.pendingConfig.RemoveEntry(entry.Name)
+			s.pendingConfig.AddEntry(entry)
+		}
+	}
+
+	for _, program := range newPrograms {
+		addArgs := struct{ Name string }{Name: program}
+		result := struct{ Success bool }{}
+		entry, ok := s.pendingConfig.GetEntry(program)
+		if entry == nil || !ok {
+			log.WithFields(log.Fields{"program": program}).Error("failed to get entry from pending config")
+			continue
+		}
+		autoStart := entry.GetBool("autostart", true)
+		s.AddProcessGroup(r, &addArgs, &result)
+		if !result.Success {
+			log.WithFields(log.Fields{"program": program}).Error("failed to add process group")
+		} else if args.Start || autoStart {
+			startArgs := StartProcessArgs{Name: program, Wait: false}
+			s.StartProcessGroup(r, &startArgs, &struct{ ProcessStatuses []types.ProcessStatus }{})
+		}
+	}
+	if args.Persist {
+		configFile := s.activeConfig.GetConfigFile()
+		err := os.WriteFile(configFile, []byte(s.activeConfig.String()), 0644)
+		if err != nil {
+			log.WithFields(log.Fields{"config_file": configFile}).Error("failed to write config file: ", err)
+			return err
+		}
+		log.WithFields(log.Fields{"config_file": configFile}).Info("config file written successfully")
+	}
+	reply.Success = true
+	return nil
 }

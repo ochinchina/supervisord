@@ -72,6 +72,60 @@ func TestEventListenerUnregisterStops(t *testing.T) {
 	r2.Close()
 }
 
+// TestEventListenerManagerConcurrentAccess registers, unregisters and emits
+// from several goroutines at once, as happens when an event listener program
+// restarts while processes keep emitting events. Run it with -race: the
+// listener tables must be safe to use concurrently.
+func TestEventListenerManagerConcurrentAccess(t *testing.T) {
+	const (
+		listeners = 4
+		emitters  = 4
+		rounds    = 200
+	)
+	em := NewEventListenerManager()
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+
+	for i := 0; i < listeners; i++ {
+		name := fmt.Sprintf("pool-concurrent-%d", i)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for r := 0; r < rounds; r++ {
+				// An empty stdin makes the listener's goroutine exit at once;
+				// the buffer is large enough that no event is dropped.
+				l := NewEventListener(name, "supervisor", strings.NewReader(""), io.Discard, emitters*rounds)
+				em.registerEventListener(name, []string{"REMOTE_COMMUNICATION"}, l)
+				if got := em.unregisterEventListener(name); got != l {
+					t.Errorf("%s: unregister returned %p, want %p", name, got, l)
+					return
+				}
+			}
+		}()
+	}
+	for i := 0; i < emitters; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for r := 0; r < rounds; r++ {
+				em.EmitEvent(NewRemoteCommunicationEvent("type-1", "concurrent"))
+			}
+		}()
+	}
+
+	close(start)
+	wg.Wait()
+
+	for i := 0; i < listeners; i++ {
+		name := fmt.Sprintf("pool-concurrent-%d", i)
+		if l := em.unregisterEventListener(name); l != nil {
+			t.Errorf("%s is still registered", name)
+		}
+	}
+}
+
 func TestEventSerial(t *testing.T) {
 	v1 := nextEventSerial()
 	v2 := nextEventSerial()
@@ -177,6 +231,9 @@ func TestProcCommEventCapture(t *testing.T) {
 	if body != expectBody {
 		t.Error("Fail to get the process communication event")
 	}
+	// Stop the capture goroutine and drop the listener so neither outlives the test.
+	captureWriter.Close()
+	eventListenerManager.unregisterEventListener("pool-1")
 	w2.Close()
 	r2.Close()
 	r1.Close()

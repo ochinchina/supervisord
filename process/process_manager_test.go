@@ -11,7 +11,7 @@ var procs *Manager = NewManager()
 func TestProcessMgrAdd(t *testing.T) {
 	entry := &config.Entry{ConfigDir: ".", Group: "test", Name: "program:test1"}
 	procs.Clear()
-	procs.Add("test1", NewProcess("supervisord", entry))
+	procs.Add("test1", NewProcess("supervisord", entry, nil))
 
 	if procs.Find("test1") == nil {
 		t.Error("fail to add process")

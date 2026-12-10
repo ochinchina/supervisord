@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"slices"
@@ -21,14 +22,6 @@ type CtlCommand struct {
 	User      string `short:"u" long:"user" description:"the user name"`
 	Password  string `short:"P" long:"password" description:"the password"`
 	Verbose   bool   `short:"v" long:"verbose" description:"Show verbose debug information"`
-}
-
-func createProcessGroup(processInfos []types.ProcessInfo) *config.ProcessGroup {
-	processGroup := config.NewProcessGroup()
-	for _, processInfo := range processInfos {
-		processGroup.Add(processInfo.Group, processInfo.Name)
-	}
-	return processGroup
 }
 
 func getANSIColorByStateName(statename string) string {
@@ -209,6 +202,14 @@ type ForegroundCommand struct {
 	} `positional-args:"yes" required:"yes"`
 }
 
+type UploadConfigCommand struct {
+	Persist bool `long:"persist" description:"persist the config file to disk"`
+	Start   bool `long:"start" description:"start the new programs after upload"`
+	Args    struct {
+		ConfigFile string `positional-arg-name:"ConfigFile" description:"the config file to upload"`
+	} `positional-args:"yes" required:"yes"`
+}
+
 var ctlCommand CtlCommand
 var addCommand AddCommand
 var removeCommand RemoveCommand
@@ -225,6 +226,7 @@ var pidCommand PidCommand
 var signalCommand SignalCommand
 var logtailCommand LogtailCommand
 var foregroundCommand ForegroundCommand
+var uploadConfigCommand UploadConfigCommand
 
 func (x *CtlCommand) getServerURL() string {
 	options.Configuration, _ = findSupervisordConf()
@@ -867,6 +869,37 @@ func (fc *ForegroundCommand) Execute(args []string) error {
 
 }
 
+func (uc *UploadConfigCommand) Execute(args []string) error {
+	client := ctlCommand.createRPCClient()
+
+	configFile, err := os.Open(uc.Args.ConfigFile)
+	if err != nil {
+		fmt.Printf("Fail to open config file %s: %v\n", uc.Args.ConfigFile, err)
+		os.Exit(1)
+	}
+	defer configFile.Close()
+
+	configData, err := io.ReadAll(configFile)
+	if err != nil {
+		fmt.Printf("Fail to read config file %s: %v\n", uc.Args.ConfigFile, err)
+		os.Exit(1)
+	}
+
+	reply, err := client.UploadConfig(string(configData), uc.Persist, uc.Start)
+	if err != nil {
+		fmt.Printf("Fail to upload config file %s: %v\n", uc.Args.ConfigFile, err)
+		os.Exit(1)
+	}
+
+	if reply.Success {
+		fmt.Printf("Config file %s uploaded successfully\n", uc.Args.ConfigFile)
+	} else {
+		fmt.Printf("Fail to upload config file %s\n", uc.Args.ConfigFile)
+	}
+
+	return nil
+}
+
 func init() {
 	ctlCmd, _ := parser.AddCommand("ctl",
 		"Control a running daemon",
@@ -932,4 +965,8 @@ func init() {
 		"run the program in foreground",
 		"run the program in foreground",
 		&foregroundCommand)
+	_, _ = ctlCmd.AddCommand("upload",
+		"upload the supervisord configuration file",
+		"upload the supervisord configuration file",
+		&uploadConfigCommand)
 }
