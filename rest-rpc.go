@@ -12,6 +12,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/ochinchina/supervisord/types"
+	"github.com/ochinchina/supervisord/util"
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/mem"
 	log "github.com/sirupsen/logrus"
@@ -27,14 +28,18 @@ type NodeInfo struct {
 }
 
 type NodeLoginInfo struct {
-	name     string
-	url      string
-	user     string
-	password string
+	name       string
+	url        string
+	user       string
+	password   string
+	caCertFile string
+	certFile   string
+	keyFile    string
+	serverName string
 }
 
-func NewNodeLoginInfo(name, url, user, password string) *NodeLoginInfo {
-	return &NodeLoginInfo{name: name, url: url, user: user, password: password}
+func NewNodeLoginInfo(name, url, user, password, caCertFile, certFile, keyFile, serverName string) *NodeLoginInfo {
+	return &NodeLoginInfo{name: name, url: url, user: user, password: password, caCertFile: caCertFile, certFile: certFile, keyFile: keyFile, serverName: serverName}
 }
 
 type NodeLoginManager struct {
@@ -143,29 +148,33 @@ func (sr *SupervisorRestful) CreateSupervisorHandler() http.Handler {
 	return router
 }
 
-func (sr *SupervisorRestful) httpGet(url, user, password string) (*http.Response, error) {
+func (sr *SupervisorRestful) createHttpClient(loginInfo *NodeLoginInfo) *http.Client {
+	return util.CreateHttpClient(loginInfo.caCertFile, loginInfo.keyFile, loginInfo.certFile, loginInfo.serverName)
+}
+
+func (sr *SupervisorRestful) httpGet(url string, loginInfo *NodeLoginInfo) (*http.Response, error) {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
 	}
-	if user != "" && password != "" {
-		req.SetBasicAuth(user, password)
+	if loginInfo.user != "" && loginInfo.password != "" {
+		req.SetBasicAuth(loginInfo.user, loginInfo.password)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{}
+	client := sr.createHttpClient(loginInfo)
 	return client.Do(req)
 }
 
-func (sr *SupervisorRestful) httpPost(url, user, password string, body io.Reader) (*http.Response, error) {
+func (sr *SupervisorRestful) httpPost(url string, loginInfo *NodeLoginInfo, body io.Reader) (*http.Response, error) {
 	req, err := http.NewRequest("POST", url, body)
 	if err != nil {
 		return nil, err
 	}
-	if user != "" && password != "" {
-		req.SetBasicAuth(user, password)
+	if loginInfo.user != "" && loginInfo.password != "" {
+		req.SetBasicAuth(loginInfo.user, loginInfo.password)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{}
+	client := sr.createHttpClient(loginInfo)
 	return client.Do(req)
 }
 
@@ -186,7 +195,7 @@ func (sr *SupervisorRestful) pingNode(node string) bool {
 	if !ok {
 		return false
 	}
-	response, err := sr.httpGet(loginInfo.url+"/supervisor/"+node+"/ping", loginInfo.user, loginInfo.password)
+	response, err := sr.httpGet(loginInfo.url+"/supervisor/"+node+"/ping", loginInfo)
 	if err != nil {
 		log.WithFields(log.Fields{"node": node}).Warn("failed to ping node: ", err)
 		return false
@@ -279,7 +288,8 @@ func (sr *SupervisorRestful) ListNodes(w http.ResponseWriter, req *http.Request)
 
 func (sr *SupervisorRestful) listRemoteNodeInfo(loginInfo *NodeLoginInfo) ([]NodeInfo, error) {
 	url := fmt.Sprintf("%s/supervisor/listNodes", loginInfo.url)
-	response, err := sr.httpGet(url, loginInfo.user, loginInfo.password)
+
+	response, err := sr.httpGet(url, loginInfo)
 	if err != nil {
 		log.WithFields(log.Fields{"node": loginInfo.name, "error": err}).Error("Fail to get node information")
 		return nil, err
@@ -299,7 +309,7 @@ func (sr *SupervisorRestful) listRemoteNodeInfo(loginInfo *NodeLoginInfo) ([]Nod
 		if nodeInfo.Name == loginInfo.name {
 			nodeNameChanged = false
 		}
-		sr.remoteSupervisors.AddNode(NewNodeLoginInfo(nodeInfo.Name, loginInfo.url, loginInfo.user, loginInfo.password))
+		sr.remoteSupervisors.AddNode(NewNodeLoginInfo(nodeInfo.Name, loginInfo.url, loginInfo.user, loginInfo.password, loginInfo.caCertFile, loginInfo.certFile, loginInfo.keyFile, loginInfo.serverName))
 	}
 
 	if nodeNameChanged {
@@ -314,7 +324,7 @@ func (sr *SupervisorRestful) listRemotePrograms() []types.ProcessInfo {
 
 	for node, loginInfo := range sr.remoteSupervisors.GetAllNode() {
 		url := fmt.Sprintf("%s/program/list", loginInfo.url)
-		response, err := sr.httpGet(url, loginInfo.user, loginInfo.password)
+		response, err := sr.httpGet(url, loginInfo)
 		if err == nil && response.StatusCode >= 200 && response.StatusCode < 400 {
 			var result []types.ProcessInfo
 
@@ -377,7 +387,7 @@ func (sr *SupervisorRestful) getRemoteProgramInfo(node, programName string) (*ty
 		return nil, fmt.Errorf("failed to find remote supervisor for node: %s", node)
 	}
 	url := fmt.Sprintf("%s/program/info/%s/%s", loginInfo.url, node, programName)
-	response, err := sr.httpGet(url, loginInfo.user, loginInfo.password)
+	response, err := sr.httpGet(url, loginInfo)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get program info from remote node: %v", err)
 	}
@@ -419,7 +429,7 @@ func (sr *SupervisorRestful) _startProgram(node, program string) (bool, error) {
 			return false, nil
 		}
 		url := fmt.Sprintf("%s/program/start/%s/%s", loginInfo.url, node, program)
-		response, err := sr.httpPost(url, loginInfo.user, loginInfo.password, nil)
+		response, err := sr.httpPost(url, loginInfo, nil)
 		if err != nil {
 			log.WithFields(log.Fields{"node": node, "program": program}).Warn("failed to start program on remote node: ", err)
 			return false, err
@@ -486,7 +496,7 @@ func (sr *SupervisorRestful) _stopProgram(node, programName string) (bool, error
 			return false, nil
 		}
 		url := fmt.Sprintf("%s/program/stop/%s/%s", loginInfo.url, node, programName)
-		response, err := sr.httpPost(url, loginInfo.user, loginInfo.password, nil)
+		response, err := sr.httpPost(url, loginInfo, nil)
 		if err != nil {
 			log.WithFields(log.Fields{"node": node, "program": programName}).Warn("failed to stop program on remote node: ", err)
 			return false, err
@@ -606,7 +616,7 @@ func (sr *SupervisorRestful) readRemoteLog(node, programName, logType string) (s
 		url = fmt.Sprintf("%s/program/log_stderr/%s/%s", loginInfo.url, node, programName)
 	}
 
-	resp, err := sr.httpGet(url, loginInfo.user, loginInfo.password)
+	resp, err := sr.httpGet(url, loginInfo)
 	if err != nil {
 		log.WithFields(log.Fields{"node": node, "url": url, "error": err, "program": programName, "log-type": logType}).Error("failed to read remote log")
 		return "", fmt.Errorf("failed to read remote %s log: %v", logType, err)
@@ -679,7 +689,7 @@ func (sr *SupervisorRestful) shutdownRemote(node string) (bool, error) {
 		return false, fmt.Errorf("not a valid node")
 	}
 	url := fmt.Sprintf("%s/supervisor/%s/shutdown", loginInfo.url, node)
-	response, err := sr.httpPost(url, loginInfo.user, loginInfo.password, nil)
+	response, err := sr.httpPost(url, loginInfo, nil)
 	if err != nil {
 		return false, fmt.Errorf("failed to shutdown remote supervisor: %v", err)
 	}
@@ -733,7 +743,7 @@ func (sr *SupervisorRestful) restartRemote(node string) (bool, error) {
 		return false, fmt.Errorf("not a valid node")
 	}
 	url := fmt.Sprintf("%s/supervisor/%s/restart", loginInfo.url, node)
-	response, err := sr.httpPost(url, loginInfo.user, loginInfo.password, nil)
+	response, err := sr.httpPost(url, loginInfo, nil)
 	if err != nil {
 		log.WithFields(log.Fields{"node": node, "url": loginInfo.url}).Warn("failed to restart remote supervisor: ", err)
 		return false, fmt.Errorf("failed to restart remote supervisor: %v", err)

@@ -17,14 +17,29 @@ nodename=node-1
 port=127.0.0.1:9001
 username=test1
 password=thepassword
+#tls_enable=true
+#tls_client_auth=false
+#tls_cacertfile=cacert.pem
+#tls_certfile=server.pem
+#tls_keyfile=server.pem
+#tls_min_version=TLSv1.2
 remote_1_node=node-2
 remote_1_port=127.0.0.1:9002
 remote_1_user=test
 remote_1_password=thepassword
+#remote_1_tls_cacertfile=/path/to/cacertfile.pem
+#remote_1_tls_certfile=/path/to/certfile.pem
+#remote_1_tls_keyfile=/path/to/keyfile.pem
+#remote_1_tls_servername=the_server_name
 remote_2_node=node-3
 remote_2_port=127.0.0.1:9003
 remote_2_user=test
 remote_2_password=thepassword
+#remote_2_tls_cacertfile=/path/to/cacertfile.pem
+#remote_2_tls_certfile=/path/to/certfile.pem
+#remote_2_tls_keyfile=/path/to/keyfile.pem
+#remote_2_tls_servername=the_server_name
+
 
 [supervisord]
 logfile=%(here)s/supervisord.log
@@ -127,6 +142,10 @@ serverurl = unix:///tmp/supervisor.sock
 username = chris
 password = 123
 #prompt = not support
+tls_cacertfile=/path/to/tls_cacert.pem
+tls_certfile=/path/to/tls_certfile.pem
+tls_keyfile=/path/to_tls_keyfile.pem
+tls_servername=the-server-name
 `
 
 // InitTemplateCommand implements flags.Commander interface

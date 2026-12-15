@@ -733,10 +733,19 @@ func (s *Supervisor) getRemoteNodes() map[string]*NodeLoginInfo {
 			node = port
 		}
 
+		caCertFile := httpServerConfig.GetString("remote_"+strconv.Itoa(i)+"_tls_cacertfile", "")
+		certFile := httpServerConfig.GetString("remote_"+strconv.Itoa(i)+"_tls_certfile", "")
+		keyFile := httpServerConfig.GetString("remote_"+strconv.Itoa(i)+"_tls_keyfile", "")
+		serverName := httpServerConfig.GetString("remote_"+strconv.Itoa(i)+"_tls_servername", "")
+
 		user := httpServerConfig.GetString("remote_"+strconv.Itoa(i)+"_user", "")
 		password := httpServerConfig.GetString("remote_"+strconv.Itoa(i)+"_password", "")
 		if port != "" {
-			result[node] = NewNodeLoginInfo(node, "http://"+port, user, password)
+			url := "http://" + port
+			if caCertFile != "" {
+				url = "https://" + port
+			}
+			result[node] = NewNodeLoginInfo(node, url, user, password, caCertFile, certFile, keyFile, serverName)
 		}
 		log.WithFields(log.Fields{"node": node, "port": port, "user": user}).Info("remote node configured")
 	}

@@ -12,17 +12,34 @@ import (
 	"time"
 
 	"github.com/ochinchina/supervisord/types"
+	"github.com/ochinchina/supervisord/util"
 
 	"github.com/ochinchina/gorilla-xmlrpc/xml"
 )
 
 // XMLRPCClient the supervisor XML RPC client library
 type XMLRPCClient struct {
-	serverurl string
-	user      string
-	password  string
-	timeout   time.Duration
-	verbose   bool
+	serverurl  string
+	user       string
+	password   string
+	caCertFile string
+	certFile   string
+	keyFile    string
+	serverName string
+	timeout    time.Duration
+	verbose    bool
+}
+
+func (r *XMLRPCClient) SetServerName(s string) {
+	r.serverName = s
+}
+
+func (r *XMLRPCClient) SetKeyFile(s string) {
+	r.keyFile = s
+}
+
+func (r *XMLRPCClient) SetCertFile(s string) {
+	r.certFile = s
 }
 
 // VersionReply the version reply message from supervisor
@@ -68,6 +85,11 @@ func (r *XMLRPCClient) SetPassword(password string) {
 // SetTimeout sets http request timeout
 func (r *XMLRPCClient) SetTimeout(timeout time.Duration) {
 	r.timeout = timeout
+}
+
+// SetCACertFile sets the CA certificate file for TLS
+func (r *XMLRPCClient) SetCACertFile(caCertFile string) {
+	r.caCertFile = caCertFile
 }
 
 // URL returns RPC url
@@ -120,7 +142,7 @@ func (r *XMLRPCClient) postInetHTTP(method string, url string, data interface{},
 		req = req.WithContext(ctx)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := util.CreateHttpClient(r.caCertFile, r.keyFile, r.certFile, r.serverName).Do(req)
 	if err != nil {
 		processBody(emptyReader, fmt.Errorf("Fail to send http request to supervisord: %s", err))
 		return

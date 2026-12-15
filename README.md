@@ -228,8 +228,26 @@ depends_on = B, C
 [program:C]
 ...
 ```
-- **pre_start_hook** the prestart hook script
-- **pre_stop_hook** the prestop hook script
+
+
+## inet_http_server section settings
+- **tls_enable** true to enable the tls, default is false
+- **tls_certfile** path to the PEM-encoded TLS certificate file used to enable HTTPS for the inet HTTP server.
+- **tls_keyfile** path to the PEM-encoded private key file used to enable HTTPS for the inet HTTP server. Both `tls_certfile` and `tls_keyfile` must be set for TLS to be enabled.
+- **tls_cacertfile** path to a PEM-encoded CA certificate file used to verify client certificates when client authentication is enabled.
+- **tls_min_version** minimum TLS version accepted by the server: `TLSv1.0`, `TLSv1.1`, `TLSv1.2`, or `TLSv1.3`. Defaults to `TLSv1.2`.
+- **tls_client_auth** whether to require and verify a client certificate. Defaults to `true`; set to `false` to disable client certificate authentication.
+
+```ini
+[inet_http_server]
+port=127.0.0.1:9001
+#tls_enable=true
+#tls_certfile=/path/to/cert.pem
+#tls_keyfile=/path/to/key.pem
+#tls_cacertfile=/path/to/cacert.pem
+#tls_min_version=TLSv.12
+#tls_client_auth=true
+```
 
 ## Set default parameters for all supervised programs
 
@@ -308,7 +326,18 @@ If you like to check status of another supervisord instances, you need to config
 - **remote_x_node** the xth remote node name
 - **remote_x_port** the xth remote port
 - **remote_x_user** the xth remote username
-- **remote_x_password** the xth remote passwoed
+- **remote_x_password** the xth remote password
+- **remote_x_tls_cacertfile** the PEM-encoded CA certificate file used to verify the xth remote node's TLS certificate. Setting this parameter enables HTTPS for the remote node.
+- **remote_x_tls_certfile** path to the PEM-encoded client certificate file presented to the xth remote node when it requires mutual TLS authentication.
+- **remote_x_tls_keyfile** path to the PEM-encoded private key matching **remote_x_tls_certfile**.
+- **remote_x_tls_servername** server name used for TLS hostname verification when connecting to the xth remote node. Set this when the remote node's certificate name differs from its address.
+
+If a supervisor configuration is provided to **supervisord ctl** command, the **supervisord ctl** will read the configuration of the section **supervisorctl**. Following parameters are added in the **supervisorctl** section to support TLS:
+
+- **tls_cacertfile** the PEM-encoded CA certificate file used to verify the supervisord TLS certificate. Setting this parameter if HTTPS is enabled in supervisord http
+- **tls_certfile** path to the PEM-encoded client certificate file for supervisord when it requires mutual TLS authentication.
+- **tls_keyfile** path to the PEM-encoded private key matching **certfile**.
+- **tls_servername** server name used for TLS hostname verification when connecting to the supervisord. Set this when the supervisord's certificate name differs from its address.
 
 ```ini
 [inet_http_server]
@@ -320,22 +349,36 @@ remote_1_node=node-2
 remote_1_port=10.0.0.2:9001
 remote_1_user=test1
 remote_1_passwrod=test1
+#remote_1_tls_cacertfile=/path/to/remote-1-ca.pem
+#remote_1_tls_certfile=/path/to/client-1-cert.pem
+#remote_1_tls_keyfile=/path/to/client-1-key.pem
+#remote_1_tls_servername=remote-1.example.com
 remote_2_node=node-3
 remote_2_port=10.0.0.3:9001
 remote_2_user=test2
 remote_2_passwrod=test2
+#remote_2_tls_cacertfile=/path/to/remote-2-ca.pem
+#remote_2_tls_certfile=/path/to/client-2-cert.pem
+#remote_2_tls_keyfile=/path/to/client-2-key.pem
+#remote_2_tls_servername=remote-2.example.com
 
 [supervisorctl]
 serverurl=http://127.0.0.1:9001
+username=test
+password=test
+#tls_cacertfile=/path/to/cacertfile.pem
+#tls_certfile = /path/to/certfile.pem
+#tls_keyfile = /path/to/tls_keyfile.pem
+#tls_servername =tls_servername
 ```
 
 # Usage from a Docker container
 
-supervisord is compiled inside a Docker image to be used directly inside another image, from the Docker Hub version.
+supervisord is compiled inside a Docker image to be used directly inside another image. Images are published to both GHCR (`ghcr.io/ochinchina/supervisord:latest`) and Docker Hub (`ochinchina/supervisord:latest`).
 
 ```Dockerfile
 FROM debian:latest
-COPY --from=ochinchina/supervisord:latest /usr/local/bin/supervisord /usr/local/bin/supervisord
+COPY --from=ghcr.io/ochinchina/supervisord:latest /usr/local/bin/supervisord /usr/local/bin/supervisord
 CMD ["/usr/local/bin/supervisord"]
 ```
 

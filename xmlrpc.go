@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha1" //nolint:gosec
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/hex"
 	"io"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"github.com/gorilla/rpc"
 	"github.com/ochinchina/gorilla-xmlrpc/xml"
 	"github.com/ochinchina/supervisord/process"
+	"github.com/ochinchina/supervisord/util"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	log "github.com/sirupsen/logrus"
@@ -246,7 +248,7 @@ func (p *XMLRPC) startHTTPServer(user string, password string, protocol string, 
 			http.StripPrefix(prefix, http.FileServer(http.Dir(dir)))))
 	}
 
-	listener, err := net.Listen(protocol, listenAddr)
+	listener, err := p.createListener(protocol, listenAddr, s)
 	if err == nil {
 		log.WithFields(log.Fields{"addr": listenAddr, "protocol": protocol}).Info("success to listen on address")
 		p.mu.Lock()
@@ -257,9 +259,45 @@ func (p *XMLRPC) startHTTPServer(user string, password string, protocol string, 
 	} else {
 		startedCb()
 		log.WithFields(log.Fields{"addr": listenAddr, "protocol": protocol}).Fatal("fail to listen on address")
+
 	}
 
 }
+
+func (p *XMLRPC) createListener(protocol, listenAddr string, s *Supervisor) (net.Listener, error) {
+	if protocol == "tcp" {
+		if inetHttpServerConfig, ok := s.activeConfig.GetInetHTTPServer(); ok {
+			tlsEnabled := inetHttpServerConfig.GetBool("tls_enable", false)
+			if tlsEnabled {
+				minVersion := inetHttpServerConfig.GetString("tls_min_version", "TLSv1.2")
+				clientAuth := inetHttpServerConfig.GetBool("tls_client_auth", true)
+				certFile := inetHttpServerConfig.GetString("tls_certfile", "")
+				keyFile := inetHttpServerConfig.GetString("tls_keyfile", "")
+				caCertFile := inetHttpServerConfig.GetString("tls_cacertfile", "")
+				serverCert, err := tls.LoadX509KeyPair(certFile, keyFile)
+				if err == nil {
+					tlsConfig := &tls.Config{
+						Certificates: []tls.Certificate{serverCert},
+						ClientAuth:   util.ToClientAuth(clientAuth),
+						MinVersion:   util.ToTLSVersion(minVersion),
+					}
+					clientCAPool, err := util.LoadCACert(caCertFile)
+					if err == nil {
+						tlsConfig.ClientCAs = clientCAPool
+					}
+					ln, err := tls.Listen(protocol, listenAddr, tlsConfig)
+					if err == nil {
+						return ln, nil
+					}
+				}
+			}
+
+		}
+
+	}
+	return net.Listen(protocol, listenAddr)
+}
+
 func (p *XMLRPC) createRPCServer(s *Supervisor) *rpc.Server {
 	RPC := rpc.NewServer()
 	xmlrpcCodec := xml.NewCodec()

@@ -13,15 +13,20 @@ import (
 	"github.com/ochinchina/supervisord/config"
 	"github.com/ochinchina/supervisord/faults"
 	"github.com/ochinchina/supervisord/types"
+	"github.com/ochinchina/supervisord/util"
 	"github.com/ochinchina/supervisord/xmlrpcclient"
 )
 
 // CtlCommand the entry of ctl command
 type CtlCommand struct {
-	ServerURL string `short:"s" long:"serverurl" description:"URL on which supervisord server is listening"`
-	User      string `short:"u" long:"user" description:"the user name"`
-	Password  string `short:"P" long:"password" description:"the password"`
-	Verbose   bool   `short:"v" long:"verbose" description:"Show verbose debug information"`
+	ServerURL  string `short:"s" long:"serverurl" description:"URL on which supervisord server is listening"`
+	User       string `short:"u" long:"user" description:"the user name"`
+	Password   string `short:"P" long:"password" description:"the password"`
+	CACertFile string `long:"cacertfile" description:"the CA certificate file for TLS"`
+	CertFile   string `long:"certfile" description:"the certificate file for TLS"`
+	KeyFile    string `long:"keyfile" description:"the key file for TLS"`
+	ServerName string `long:"servername" description:"the server name for TLS"`
+	Verbose    bool   `short:"v" long:"verbose" description:"Show verbose debug information"`
 }
 
 func getANSIColorByStateName(statename string) string {
@@ -229,59 +234,62 @@ var foregroundCommand ForegroundCommand
 var uploadConfigCommand UploadConfigCommand
 
 func (x *CtlCommand) getServerURL() string {
-	options.Configuration, _ = findSupervisordConf()
-
-	if x.ServerURL != "" {
-		return x.ServerURL
-	} else if _, err := os.Stat(options.Configuration); err == nil {
-		myconfig := config.NewConfig(options.Configuration)
-		_, _ = myconfig.Load()
-		if entry, ok := myconfig.GetSupervisorctl(); ok {
-			serverurl := entry.GetString("serverurl", "")
-			if serverurl != "" {
-				return serverurl
-			}
-		}
+	url := x.getValueFromSupervisorCtl("serverurl", x.ServerURL)
+	if url == "" {
+		return "http://127.0.0.1:9001"
 	}
-	return "http://localhost:9001"
+	return url
 }
 
 func (x *CtlCommand) getUser() string {
-	options.Configuration, _ = findSupervisordConf()
-
-	if x.User != "" {
-		return x.User
-	} else if _, err := os.Stat(options.Configuration); err == nil {
-		myconfig := config.NewConfig(options.Configuration)
-		_, _ = myconfig.Load()
-		if entry, ok := myconfig.GetSupervisorctl(); ok {
-			user := entry.GetString("username", "")
-			return user
-		}
-	}
-	return ""
+	return x.getValueFromSupervisorCtl("username", x.User)
 }
 
 func (x *CtlCommand) getPassword() string {
+	return x.getValueFromSupervisorCtl("password", x.Password)
+}
+
+func (x *CtlCommand) getCACertFile() string {
+	return x.getValueFromSupervisorCtl("tls_cacertfile", x.CACertFile)
+}
+
+func (x *CtlCommand) getCertFile() string {
+	return x.getValueFromSupervisorCtl("tls_certfile", x.CertFile)
+}
+
+func (x *CtlCommand) getKeyFile() string {
+	return x.getValueFromSupervisorCtl("tls_keyfile", x.KeyFile)
+}
+
+func (x *CtlCommand) getServerName() string {
+	return x.getValueFromSupervisorCtl("tls_servername", x.ServerName)
+}
+
+func (x *CtlCommand) getValueFromSupervisorCtl(key string, defaultVal string) string {
+	if defaultVal != "" {
+		return defaultVal
+	}
+
 	options.Configuration, _ = findSupervisordConf()
 
-	if x.Password != "" {
-		return x.Password
-	} else if _, err := os.Stat(options.Configuration); err == nil {
+	if util.IsRegularFile(options.Configuration) {
 		myconfig := config.NewConfig(options.Configuration)
 		_, _ = myconfig.Load()
 		if entry, ok := myconfig.GetSupervisorctl(); ok {
-			password := entry.GetString("password", "")
-			return password
+			return entry.GetString(key, defaultVal)
 		}
 	}
-	return ""
+	return defaultVal
 }
 
 func (x *CtlCommand) createRPCClient() *xmlrpcclient.XMLRPCClient {
 	rpcc := xmlrpcclient.NewXMLRPCClient(x.getServerURL(), x.Verbose)
 	rpcc.SetUser(x.getUser())
 	rpcc.SetPassword(x.getPassword())
+	rpcc.SetCACertFile(x.getCACertFile())
+	rpcc.SetCertFile(x.getCertFile())
+	rpcc.SetKeyFile(x.getKeyFile())
+	rpcc.SetServerName(x.getServerName())
 	return rpcc
 }
 
