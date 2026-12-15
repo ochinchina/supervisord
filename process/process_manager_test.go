@@ -19,8 +19,9 @@ func TestProcessMgrAdd(t *testing.T) {
 }
 
 func TestProcMgrRemove(t *testing.T) {
+	entry := &config.Entry{ConfigDir: ".", Group: "test", Name: "program:test1"}
 	procs.Clear()
-	procs.Add("test1", &Process{})
+	procs.Add("test1", NewProcess("supervisord", entry, nil))
 	proc := procs.Remove("test1")
 
 	if proc == nil {
