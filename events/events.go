@@ -6,7 +6,6 @@ import (
 	"container/list"
 	"fmt"
 	"io"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,7 +56,8 @@ func (be *BaseEvent) GetType() string {
 // without locking, while register and unregister build a new table and swap
 // it in with a compare-and-swap. A published table is never modified.
 type EventListenerManager struct {
-	table atomic.Pointer[eventListenerTable]
+	lock  sync.Mutex
+	table *eventListenerTable
 }
 
 // eventListenerTable is an immutable snapshot of the registered listeners.
@@ -334,8 +334,7 @@ func nextEventSerial() uint64 {
 // NewEventListenerManager creates EventListenerManager object
 func NewEventListenerManager() *EventListenerManager {
 	em := &EventListenerManager{}
-	em.table.Store(&eventListenerTable{namedListeners: map[string]*EventListener{},
-		eventListeners: map[string][]*EventListener{}})
+	em.table = newEventListenerTable()
 	return em
 }
 
@@ -408,29 +407,13 @@ func (t *eventListenerTable) unregisterEventListener(eventListenerName string) *
 	return listener
 }
 
-// clone returns a copy of the table that the caller may modify before
-// publishing it. The listener slices are shared, so replace them, never
-// change them in place.
-func (t *eventListenerTable) clone() *eventListenerTable {
-	c := &eventListenerTable{namedListeners: make(map[string]*EventListener, len(t.namedListeners)),
-		eventListeners: make(map[string][]*EventListener, len(t.eventListeners))}
-	maps.Copy(c.namedListeners, t.namedListeners)
-	maps.Copy(c.eventListeners, t.eventListeners)
-	return c
-}
-
 func (em *EventListenerManager) registerEventListener(eventListenerName string,
 	events []string,
 	listener *EventListener) {
 
-	for {
-		old := em.table.Load()
-		next := old.clone()
-		next.registerEventListener(eventListenerName, events, listener)
-		if em.table.CompareAndSwap(old, next) {
-			break
-		}
-	}
+	em.lock.Lock()
+	defer em.lock.Unlock()
+	em.table.registerEventListener(eventListenerName, events, listener)
 }
 
 // RegisterEventListener registers event listener to accept the emitted events
@@ -443,14 +426,12 @@ func RegisterEventListener(eventListenerName string,
 func (em *EventListenerManager) unregisterEventListener(eventListenerName string) *EventListener {
 	var listener *EventListener
 
-	for {
-		old := em.table.Load()
-		next := old.clone()
-		listener = next.unregisterEventListener(eventListenerName)
-		if em.table.CompareAndSwap(old, next) {
-			break
-		}
+	{
+		em.lock.Lock()
+		defer em.lock.Unlock()
+		listener = em.table.unregisterEventListener(eventListenerName)
 	}
+
 	if listener != nil {
 		listener.stop()
 	}
@@ -464,7 +445,16 @@ func UnregisterEventListener(eventListenerName string) *EventListener {
 
 // EmitEvent emits event to all listeners managed by this manager
 func (em *EventListenerManager) EmitEvent(event Event) {
-	listeners := em.table.Load().eventListeners[event.GetType()]
+	var listeners []*EventListener = make([]*EventListener, 0)
+	{
+		em.lock.Lock()
+		defer em.lock.Unlock()
+		tmp_listeners := em.table.eventListeners[event.GetType()]
+		if len(tmp_listeners) > 0 {
+			listeners = append(listeners, tmp_listeners...)
+		}
+	}
+
 	if len(listeners) > 0 {
 		log.WithFields(log.Fields{"event": event.GetType()}).Info("process event")
 		for _, listener := range listeners {
