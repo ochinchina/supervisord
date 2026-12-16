@@ -1,5 +1,7 @@
 [![Go Report Card](https://goreportcard.com/badge/github.com/ochinchina/supervisord)](https://goreportcard.com/report/github.com/ochinchina/supervisord)
 
+> **Official source:** This is the official Go implementation of supervisord. Use [github.com/ochinchina/supervisord](https://github.com/ochinchina/supervisord) and its [releases](https://github.com/ochinchina/supervisord/releases) as the source for this project. Third-party forks are unofficial, are not maintained or endorsed here, and may contain changes that have not been reviewed by this project.
+
 # Why this project?
 
 The python script supervisord is a powerful tool used by a lot of guys to manage the processes. I like  supervisord too.
