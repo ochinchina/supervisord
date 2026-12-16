@@ -4,13 +4,6 @@ import (
 	"fmt"
 )
 
-// VERSION the version of supervisor
-
-var (
-	version = "v0.7.7"
-	commit  = ""
-)
-
 // VersionCommand implement the flags.Commander interface
 type VersionCommand struct {
 }

@@ -16,7 +16,11 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-var BuildVersion string = ""
+// VERSION the version of supervisor
+var (
+	version = "v0.7.7"
+	commit  = ""
+)
 
 // Options the command line options
 type Options struct {
@@ -168,9 +172,6 @@ func getSupervisordLogFile(configFile string) string {
 }
 
 func main() {
-	if BuildVersion != "" {
-		version = BuildVersion
-	}
 
 	ReapZombie()
 
