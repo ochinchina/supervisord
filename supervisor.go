@@ -564,7 +564,6 @@ func (s *Supervisor) Reload(action ReloadAction) error {
 			program := prevEntry.GetProgramName()
 			if newEntry, ok := newConfig.GetEntry(program); !ok || !newEntry.IsProgram() || !prevEntry.IsSame(newEntry) {
 				log.WithFields(log.Fields{"program": program}).Info("the program is removed/changed and will be stopped")
-				s.activeConfig.RemoveProgram(program)
 				proc := s.procMgr.Remove(program)
 				if proc != nil {
 					proc.Stop(false)
