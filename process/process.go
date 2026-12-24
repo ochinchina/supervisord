@@ -932,14 +932,12 @@ func (p *Process) run(finishCb func()) {
 		// if parent process passes its FD to child process, the logger will not close even when parent process exits
 		// we need to make sure the logger is closed when the process stops running
 		go func() {
-			// the sleep time must be less than `stopwaitsecs`, here I set half of `stopwaitsecs`
-			// otherwise the logger will not be closed before SIGKILL is sent
-			halfWaitMills := time.Duration(p.config.GetInt("stopwaitsecs", 10)*1000/2) * time.Millisecond
+			interval := loggerCloseCheckInterval(p.config.GetInt("stopwaitsecs", 10))
 			for {
 				if !p.IsRunning() {
 					break
 				}
-				time.Sleep(halfWaitMills)
+				time.Sleep(interval)
 			}
 			if p.StdoutLog != nil {
 				p.StdoutLog.Close()
@@ -1442,6 +1440,16 @@ func (p *Process) Stop(wait bool) {
 			time.Sleep(1 * time.Second)
 		}
 	}
+}
+
+// loggerCloseCheckInterval returns how long to wait between two checks if the program
+// is still running, before its loggers are closed.
+//
+// The interval must be less than `stopwaitsecs`, otherwise the logger will not be closed
+// before SIGKILL is sent. So it is half of `stopwaitsecs`, but at least 100ms: without a
+// pause (stopwaitsecs=0) the checks use a full CPU core while the program is running.
+func loggerCloseCheckInterval(stopWaitSecs int) time.Duration {
+	return max(time.Duration(stopWaitSecs)*time.Second/2, 100*time.Millisecond)
 }
 
 // waitUntilStopped waits up to timeout for the program to leave the running states.
