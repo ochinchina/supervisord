@@ -465,7 +465,11 @@ func (l *FileLogger) Write(p []byte) (int, error) {
 	}
 	l.fileSize += int64(n)
 	if l.fileSize >= l.maxSize {
-		fileInfo, errStat := os.Stat(l.name)
+		name := l.name
+		if l.fileNameWithTimestamp {
+			name = l.currentLogFileName
+		}
+		fileInfo, errStat := os.Stat(name)
 		if errStat == nil {
 			l.fileSize = fileInfo.Size()
 		} else {
