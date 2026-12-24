@@ -35,9 +35,8 @@ func newTestProcess(t *testing.T, name, section string) *Process {
 	return nil
 }
 
-// fatalCount returns how often the program went FATAL. The state is only
-// FATAL for an instant before autorestart starts it again, so count the
-// error failToStartProgram logs on every transition to FATAL.
+// fatalCount returns how often the program went FATAL: failToStartProgram
+// logs an error on every transition to FATAL.
 func fatalCount(hook *logtest.Hook, name string) int {
 	n := 0
 	for _, e := range hook.AllEntries() {
@@ -109,6 +108,36 @@ autorestart=unexpected
 			t.Fatalf("program did not become FATAL within 10s, state %v", p.GetState())
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// A program that is FATAL has used up its startretries. autorestart must not
+// start it again, only an explicit start does.
+func TestFatalProgramIsNotRestarted(t *testing.T) {
+	for _, autorestart := range []string{"true", "unexpected"} {
+		t.Run(autorestart, func(t *testing.T) {
+			t.Parallel()
+			runs := filepath.Join(t.TempDir(), "runs")
+			p := newTestProcess(t, "failer", fmt.Sprintf(`[program:failer]
+command=/bin/sh -c "echo run >> %s; exit 1"
+startsecs=1
+startretries=2
+autorestart=%s
+`, runs, autorestart))
+			defer p.Stop(true)
+
+			for starts := 1; starts <= 2; starts++ {
+				p.Start(true)
+				// longer than the 5 seconds between two rounds of automatic restarts
+				time.Sleep(7 * time.Second)
+				if n := countLines(t, runs); n != 2*starts {
+					t.Fatalf("%d runs after start %d, want %d", n, starts, 2*starts)
+				}
+				if state := p.GetState(); state != Fatal {
+					t.Fatalf("state %v after start %d, want %v", state, starts, State(Fatal))
+				}
+			}
+		})
 	}
 }
 
