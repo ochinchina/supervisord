@@ -123,3 +123,21 @@ stopwaitsecs=1
 		t.Error("expected a \"force to kill\" log entry")
 	}
 }
+
+// With stopwaitsecs=0 the check if the program is still running must not become
+// a busy loop (ochinchina/supervisord#467).
+func TestLoggerCloseCheckInterval(t *testing.T) {
+	for _, tt := range []struct {
+		stopWaitSecs int
+		want         time.Duration
+	}{
+		{-1, 100 * time.Millisecond},
+		{0, 100 * time.Millisecond},
+		{1, 500 * time.Millisecond},
+		{10, 5 * time.Second},
+	} {
+		if got := loggerCloseCheckInterval(tt.stopWaitSecs); got != tt.want {
+			t.Errorf("stopwaitsecs=%d: interval %v, want %v", tt.stopWaitSecs, got, tt.want)
+		}
+	}
+}
