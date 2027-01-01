@@ -444,15 +444,11 @@ func (c *Config) GetProgram(name string) *Entry {
 	return nil
 }
 
-// GetBool gets value of key as bool
+// GetBool gets value of key as bool, expressions like "%(ENV_X)s" are evaluated
 func (c *Entry) GetBool(key string, defValue bool) bool {
-	value, ok := c.keyValues[key]
-
-	if ok {
-		b, err := strconv.ParseBool(value)
-		if err == nil {
-			return b
-		}
+	b, err := strconv.ParseBool(c.GetStringExpression(key, ""))
+	if err == nil {
+		return b
 	}
 	return defValue
 }
@@ -471,14 +467,9 @@ func toInt(s string, factor int, defValue int) int {
 	return defValue
 }
 
-// GetInt gets value of the key as int
+// GetInt gets value of the key as int, expressions like "%(ENV_X)s" are evaluated
 func (c *Entry) GetInt(key string, defValue int) int {
-	value, ok := c.keyValues[key]
-
-	if ok {
-		return toInt(value, 1, defValue)
-	}
-	return defValue
+	return toInt(c.GetStringExpression(key, ""), 1, defValue)
 }
 
 func parseEnv(s string) *map[string]string {
@@ -668,24 +659,22 @@ func (c *Entry) GetStringArray(key string, sep string) []string {
 //	logSize=1GB
 //	logSize=1KB
 //	logSize=1024
+//	logSize=%(ENV_LOG_SIZE)s
 func (c *Entry) GetBytes(key string, defValue int) int {
-	v, ok := c.keyValues[key]
+	v := c.GetStringExpression(key, "")
 
-	if ok {
-		if len(v) > 2 {
-			lastTwoBytes := v[len(v)-2:]
-			switch lastTwoBytes {
-			case "MB":
-				return toInt(v[:len(v)-2], 1024*1024, defValue)
-			case "GB":
-				return toInt(v[:len(v)-2], 1024*1024*1024, defValue)
-			case "KB":
-				return toInt(v[:len(v)-2], 1024, defValue)
-			}
+	if len(v) > 2 {
+		lastTwoBytes := v[len(v)-2:]
+		switch lastTwoBytes {
+		case "MB":
+			return toInt(v[:len(v)-2], 1024*1024, defValue)
+		case "GB":
+			return toInt(v[:len(v)-2], 1024*1024*1024, defValue)
+		case "KB":
+			return toInt(v[:len(v)-2], 1024, defValue)
 		}
-		return toInt(v, 1, defValue)
 	}
-	return defValue
+	return toInt(v, 1, defValue)
 }
 
 func (c *Entry) parse(section *ini.Section) {
@@ -729,9 +718,22 @@ func (c *Config) parseProgram(cfg *ini.Ini) []string {
 
 		// if it is program or event listener
 		if programOrEventListener {
-			// get the number of processes
-			numProcs, err := section.GetInt("numprocs")
 			programName := section.Name[len(prefix):]
+			// get the number of processes
+			if expr, err := section.GetValue("numprocs"); err == nil {
+				value, err := NewStringExpression("program_name", programName,
+					"group_name", c.GetProgramGroup(programName),
+					"here", c.GetConfigFileDir()).Eval(expr)
+				if err != nil {
+					log.WithFields(log.Fields{
+						log.ErrorKey: err,
+						"program":    programName,
+					}).Error("get numprocs failed")
+				} else {
+					section.Add("numprocs", value)
+				}
+			}
+			numProcs, err := section.GetInt("numprocs")
 			if err != nil {
 				numProcs = 1
 			}
