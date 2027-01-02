@@ -117,6 +117,38 @@ func TestGetBytesFromConfig(t *testing.T) {
 
 }
 
+func TestGetValuesFromEnvironment(t *testing.T) {
+	t.Setenv("TEST_AUTOSTART", "false")
+	t.Setenv("TEST_PRIORITY", "5")
+	t.Setenv("TEST_MAXBYTES", "2KB")
+	config, _ := parse([]byte("[program:test]\nautostart=%(ENV_TEST_AUTOSTART)s\npriority=%(ENV_TEST_PRIORITY)s\nstdout_logfile_maxbytes=%(ENV_TEST_MAXBYTES)s\nstartsecs=%(ENV_TEST_NOT_SET)s\n"))
+	entry := config.GetProgram("test")
+
+	if entry.GetBool("autostart", true) {
+		t.Error("Fail to get boolean value from the environment")
+	}
+	if v := entry.GetInt("priority", 999); v != 5 {
+		t.Errorf("Fail to get integer value from the environment, got %d", v)
+	}
+	if v := entry.GetBytes("stdout_logfile_maxbytes", 0); v != 2048 {
+		t.Errorf("Fail to get bytes from the environment, got %d", v)
+	}
+	if v := entry.GetInt("startsecs", 1); v != 1 {
+		t.Errorf("An unset variable should give the default value, got %d", v)
+	}
+}
+
+func TestNumProcsFromEnvironment(t *testing.T) {
+	t.Setenv("TEST_WORKERS", "3")
+	config, _ := parse([]byte("[program:test]\ncommand=/bin/cat\nprocess_name=%(program_name)s_%(process_num)02d\nnumprocs=%(ENV_TEST_WORKERS)s\n"))
+
+	names := config.GetProgramNames()
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"test_01", "test_02", "test_03"}) {
+		t.Errorf("Fail to get numprocs from the environment, got %v", names)
+	}
+}
+
 func TestGetUnitHttpServer(t *testing.T) {
 	config, _ := parse([]byte("[program:test]\nA=1024\nB=2KB\nC=3MB\nD=4GB\nE=test\n[unix_http_server]\n"))
 
