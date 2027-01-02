@@ -374,6 +374,10 @@ func (p *Process) Start(wait bool) {
 					runCond.L.Unlock()
 				}
 			})
+			// startretries is used up: the program stays FATAL until it is started again
+			if p.state.Load() == Fatal {
+				break
+			}
 			// avoid print too many logs if fail to start program too quickly
 			if time.Now().Unix()-p.startTime.Unix() < 2 {
 				time.Sleep(5 * time.Second)
